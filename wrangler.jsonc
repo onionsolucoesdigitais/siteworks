@@ -11,6 +11,8 @@
     { "binding": "DB" }
   ],
   "vars": {
-    "BASE_DOMAIN": "vokartapetes.com"
+    "BASE_DOMAIN": "vokartapetes.com",
+    "CF_ZONE_ID": "e6c33c284e482afc7da3eb3965d186a2",
+    "CNAME_TARGET": "dominios.vokartapetes.com"
   }
 }
