@@ -10,5 +10,16 @@ Gerador de mini-sites a partir do CNPJ. `/` landing · `/painel` dashboard (logi
 3. Ajuste `BASE_DOMAIN` em `wrangler.jsonc` para o seu domínio (ex. `seudominio.com.br`).
 4. Para sites em subdomínio: adicione a rota `*.seudominio.com.br/*` ao Worker e um DNS `*` proxied.
 
+## Domínio personalizado (qualquer provedor)
+Usa Cloudflare for SaaS (Custom Hostnames, 100 hostnames grátis). Configuração única, na zona do seu `BASE_DOMAIN`:
+1. **SSL/TLS → Custom Hostnames → Enable.**
+2. Crie um registro DNS proxied para o destino dos clientes, ex. `dominios` (A `192.0.2.1`, nuvem laranja) e, em *Custom Hostnames*, defina-o como **Fallback Origin**.
+3. Adicione a rota do Worker `*/*` nesta zona (Workers → siteworks → Domains & Routes → Add → Route).
+4. Crie um **API Token** com permissão `Zone → SSL and Certificates → Edit` nesta zona.
+5. No Worker, configure: secret `CF_API_TOKEN`, variáveis `CF_ZONE_ID` e `CNAME_TARGET` (ex. `dominios.seudominio.com.br`).
+
+Depois, no painel, aba **Domínio** do site: informe o domínio, copie o CNAME exibido para o DNS do provedor do cliente e aguarde ficar **Ativo** (HTTPS automático).
+Domínio raiz (sem www) exige CNAME/ALIAS no raiz no provedor do cliente; o painel recomenda `www`.
+
 ## Desenvolvimento
 Crie `.dev.vars` com `ADMIN_PASSWORD=...` e rode `npm run dev`.

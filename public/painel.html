@@ -93,6 +93,12 @@ textarea{resize:vertical}
 .themes span i{width:12px;height:12px;border-radius:2px}
 .themes input:checked+span{border-color:var(--text);font-weight:500}
 
+.dns{border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.dns div{display:grid;grid-template-columns:70px 1fr auto;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);font-size:.85rem}
+.dns div:first-child{border-top:0}
+.dns code{font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+.dns button{background:none;border:1px solid var(--line);border-radius:var(--r);color:var(--muted);padding:2px 8px;font-size:.75rem}
+
 /* mensagens */
 .msg{padding:16px 18px;border-top:1px solid var(--line)}
 .msg:first-child{border-top:0}
@@ -179,7 +185,8 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
       <div class="tabs" id="tabs">
         <button data-tab="conteudo" class="on">Conteúdo</button>
         <button data-tab="contato">Contato</button>
-        <button data-tab="aparencia">Aparência e endereço</button>
+        <button data-tab="aparencia">Aparência</button>
+        <button data-tab="dominio">Domínio</button>
         <button data-tab="marketing">Marketing</button>
       </div>
 
@@ -213,10 +220,26 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
             <div class="suffix"><input name="slug" spellcheck="false"><span id="slugSuffix"></span></div>
             <small>Apenas letras minúsculas, números e hífens.</small>
           </label>
-          <label>Domínio próprio <small style="display:inline">(opcional)</small>
-            <input name="customDomain" placeholder="www.minhaempresa.com.br" spellcheck="false">
-            <small>O domínio precisa estar apontado para o Worker na Cloudflare.</small>
-          </label>
+        </div>
+
+        <div data-pane="dominio" hidden>
+          <div id="domOff" class="hint" hidden>Domínios personalizados ainda não estão ativados neste Worker. Defina <b>CF_API_TOKEN</b>, <b>CF_ZONE_ID</b> e <b>CNAME_TARGET</b> (veja o README).</div>
+          <div id="domNone">
+            <label>Domínio do cliente
+              <div class="suffix"><input id="domInput" placeholder="www.minhaempresa.com.br" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="domAdd" onclick="domAdd()" style="border-radius:0 var(--r) var(--r) 0">Conectar</button></div>
+              <small>Funciona com qualquer provedor (Registro.br, GoDaddy, Hostinger, Cloudflare…). Prefira <b>www</b> ou outro subdomínio.</small>
+            </label>
+          </div>
+          <div id="domSet" hidden>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+              <div><b id="domName"></b> <span class="badge" id="domBadge"></span></div>
+              <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="domCheck" onclick="domCheck()">Verificar agora</button><button type="button" class="btn danger sm" onclick="domRemove()">Remover</button></div>
+            </div>
+            <p class="sub" style="margin-bottom:10px">No painel DNS do provedor do domínio, crie este registro:</p>
+            <div class="dns" id="domRecords"></div>
+            <p class="err" id="domErr"></p>
+            <p class="sub" id="domHelp"></p>
+          </div>
         </div>
 
         <div data-pane="marketing" hidden>
@@ -388,6 +411,7 @@ function refreshHeader() {
   b.className = 'btn ' + (editing.published ? 'ghost' : 'green');
 }
 function setTab(t) {
+  if (t === 'dominio') loadDomain(); else clearTimeout(domTimer);
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== t));
 }
@@ -409,7 +433,7 @@ function setSave(state) {
   el.textContent = { '': '', saving: 'Salvando…', ok: 'Salvo ✓', bad: 'Erro ao salvar' }[state];
 }
 form.addEventListener('input', (e) => {
-  if (!editing) return;
+  if (!editing || !e.target.name) return;
   if (e.target.name === 'metaVerification' || e.target.name === 'headCode') normalizeMeta();
   dirty = true; setSave('saving'); clearTimeout(saveTimer); saveTimer = setTimeout(persist, 700);
 });
@@ -449,6 +473,50 @@ async function togglePublish() {
   } catch (err) { toast(err.message); }
   b.disabled = false;
 }
+
+
+/* ---------- dominio personalizado ---------- */
+let domTimer;
+const domApi = (method, body) => api(`/api/sites/${editing.id}/domain`, method, body);
+function renderDomain(d) {
+  const on = cfg.domainsEnabled;
+  $('domOff').hidden = on;
+  const has = on && d && d.domain;
+  $('domNone').hidden = !on || !!has; $('domSet').hidden = !has;
+  clearTimeout(domTimer);
+  if (!has) return;
+  const active = d.status === 'active';
+  $('domName').textContent = d.domain;
+  const b = $('domBadge'); b.textContent = active ? 'Ativo' : 'Aguardando DNS'; b.className = 'badge' + (active ? ' on' : '');
+  const host = d.domain.split('.').length > 2 ? d.domain.split('.')[0] : '@';
+  $('domRecords').innerHTML = `<div><b>Tipo</b><b>Nome / Host</b><b>Valor / Destino</b></div><div><code>CNAME</code><code>${esc(host)}</code><code>${esc(d.cname.value)}</code></div>`;
+  $('domErr').textContent = d.errors && d.errors.length ? d.errors.join(' · ') : '';
+  $('domHelp').textContent = active
+    ? 'Domínio ativo com HTTPS. Lembre-se de publicar o site.'
+    : 'Após criar o registro, a verificação e o certificado HTTPS levam de alguns minutos até cerca de 1 hora. Esta página confere sozinha. Se for um domínio raiz (sem www), o provedor precisa suportar CNAME/ALIAS no raiz.';
+  if (!active) domTimer = setTimeout(() => domCheck(true), 15000);
+}
+async function loadDomain() {
+  if (!editing || !cfg.domainsEnabled) return renderDomain(null);
+  try { renderDomain(await domApi('GET')); } catch (e) { renderDomain({ domain: editing.customDomain, status: 'pending', cname: { value: cfg.cnameTarget }, errors: [e.message] }); }
+}
+async function domAdd() {
+  const b = $('domAdd'); b.disabled = true;
+  try { const d = await domApi('POST', { domain: $('domInput').value }); $('domInput').value = ''; editing.customDomain = d.domain; refreshHeader(); renderDomain(d); toast('Domínio conectado. Crie o registro DNS.'); }
+  catch (e) { toast(e.message); }
+  b.disabled = false;
+}
+async function domCheck(silent) {
+  if (!editing || $('domSet').hidden) return;
+  const b = $('domCheck'); if (!silent) b.disabled = true;
+  try { const d = await domApi(silent ? 'GET' : 'PATCH'); renderDomain(d); if (!silent) toast(d.status === 'active' ? 'Domínio ativo' : 'Ainda aguardando o DNS'); } catch (e) { if (!silent) toast(e.message); }
+  b.disabled = false;
+}
+async function domRemove() {
+  if (!confirm('Remover o domínio ' + editing.customDomain + ' deste site?')) return;
+  try { const d = await domApi('DELETE'); editing.customDomain = ''; refreshHeader(); renderDomain(d); toast('Domínio removido'); } catch (e) { toast(e.message); }
+}
+$('domInput').addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), domAdd()));
 
 /* ---------- excluir ---------- */
 function askDelete(id) {

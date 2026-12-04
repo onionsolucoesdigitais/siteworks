@@ -76,7 +76,7 @@ async function authed(req, env) {
   return safeEq(sig, await sign(env, exp));
 }
 
-const EDITABLE = ['name', 'legalName', 'headline', 'tagline', 'about', 'services', 'phone', 'whatsapp', 'email', 'address', 'hours', 'theme', 'metaVerification', 'headCode', 'pixelId', 'customDomain', 'slug'];
+const EDITABLE = ['name', 'legalName', 'headline', 'tagline', 'about', 'services', 'phone', 'whatsapp', 'email', 'address', 'hours', 'theme', 'metaVerification', 'headCode', 'pixelId', 'slug'];
 const baseDomain = (env) => (env.BASE_DOMAIN || 'localhost').toLowerCase();
 
 function findSiteByHost(host, sites, base) {
@@ -117,6 +117,61 @@ async function servePublicSite(req, env, url, site, sub, base) {
   return html(renderSite(site, PAGES.includes(sub) ? sub : 'home', base, origin));
 }
 
+// ---------- dominio personalizado (Cloudflare for SaaS / Custom Hostnames) ----------
+const domainsEnabled = (env) => !!(env.CF_API_TOKEN && env.CF_ZONE_ID && env.CNAME_TARGET);
+async function cfHostname(env, method, path = '', body) {
+  const r = await fetch(`https://api.cloudflare.com/client/v4/zones/${env.CF_ZONE_ID}/custom_hostnames${path}`, {
+    method, headers: { authorization: `Bearer ${env.CF_API_TOKEN}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.success === false) throw new Error(d.errors?.[0]?.message || `Cloudflare retornou ${r.status}`);
+  return d.result;
+}
+const cleanDomain = (v) => String(v || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '').replace(/\.$/, '');
+const validDomain = (d) => /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d);
+// Estado resumido + registros DNS que o cliente precisa criar
+function domainInfo(env, site, r) {
+  const active = r ? r.status === 'active' && (!r.ssl || r.ssl.status === 'active') : site.domainStatus === 'active';
+  return {
+    domain: site.customDomain || '', status: site.customDomain ? (active ? 'active' : 'pending') : 'none',
+    cname: { name: site.customDomain || '', value: env.CNAME_TARGET || '' },
+    txt: r?.ownership_verification ? { name: r.ownership_verification.name, value: r.ownership_verification.value } : null,
+    errors: [...(r?.verification_errors || []), ...(r?.ssl?.validation_errors || []).map((e) => e.message)],
+  };
+}
+async function domainApi(req, env, sites, site) {
+  if (!domainsEnabled(env)) return json(501, { error: 'Domínios personalizados não configurados no Worker (CF_API_TOKEN, CF_ZONE_ID, CNAME_TARGET)' });
+  const store = () => save(env, 'sites', sites);
+  const drop = async () => { if (site.domainId) await cfHostname(env, 'DELETE', '/' + site.domainId).catch(() => {}); site.customDomain = ''; site.domainId = ''; site.domainStatus = ''; };
+  try {
+    if (req.method === 'GET' || req.method === 'PATCH') { // consultar / forcar nova verificacao
+      if (!site.domainId) return json(200, domainInfo(env, site));
+      const r = req.method === 'PATCH'
+        ? await cfHostname(env, 'PATCH', '/' + site.domainId, { ssl: { method: 'http', type: 'dv', settings: { min_tls_version: '1.2' } } })
+        : await cfHostname(env, 'GET', '/' + site.domainId);
+      const info = domainInfo(env, site, r);
+      if (site.domainStatus !== info.status) { site.domainStatus = info.status; await store(); }
+      return json(200, info);
+    }
+    if (req.method === 'DELETE') { await drop(); await store(); return json(200, domainInfo(env, site)); }
+    if (req.method === 'POST') {
+      const domain = cleanDomain((await readBody(req)).domain);
+      const base = baseDomain(env);
+      if (!validDomain(domain)) return json(400, { error: 'Domínio inválido. Exemplo: www.minhaempresa.com.br' });
+      if (domain === base || domain.endsWith('.' + base)) return json(400, { error: `Use o endereço automático (.${base}) ou um domínio de outro dono` });
+      if (sites.some((s) => s.id !== site.id && (s.customDomain || '').toLowerCase() === domain)) return json(409, { error: 'Este domínio já está em uso por outro site' });
+      if (site.domainId && site.customDomain === domain) return json(200, domainInfo(env, site, await cfHostname(env, 'GET', '/' + site.domainId)));
+      await drop();
+      const r = await cfHostname(env, 'POST', '', { hostname: domain, ssl: { method: 'http', type: 'dv', settings: { min_tls_version: '1.2' } } });
+      site.customDomain = domain; site.domainId = r.id;
+      const info = domainInfo(env, site, r); site.domainStatus = info.status;
+      await store();
+      return json(201, info);
+    }
+  } catch (e) { return json(502, { error: e.message }); }
+  return json(405, { error: 'Método não permitido' });
+}
+
 // ---------- API ----------
 async function api(req, env, url) {
   const p = url.pathname;
@@ -130,7 +185,7 @@ async function api(req, env, url) {
   if (p === '/api/logout' && req.method === 'POST') return json(200, { ok: true }, { 'set-cookie': 'sw_session=; Path=/; Max-Age=0' });
   if (!(await authed(req, env))) return json(401, { error: 'Não autenticado' });
 
-  if (p === '/api/config') return json(200, { baseDomain: baseDomain(env), port: '', themes: THEMES });
+  if (p === '/api/config') return json(200, { baseDomain: baseDomain(env), port: '', themes: THEMES, domainsEnabled: domainsEnabled(env), cnameTarget: env.CNAME_TARGET || '' });
 
   if (p === '/api/messages' && req.method === 'GET') return json(200, (await load(env, 'messages')).reverse());
   const dm = p.match(/^\/api\/messages\/([\w-]+)$/);
@@ -157,11 +212,12 @@ async function api(req, env, url) {
     return json(201, site);
   }
 
-  const m = p.match(/^\/api\/sites\/([\w-]+)(\/publish|\/unpublish)?$/);
+  const m = p.match(/^\/api\/sites\/([\w-]+)(\/publish|\/unpublish|\/domain)?$/);
   if (m) {
     const idx = sites.findIndex((s) => s.id === m[1]);
     if (idx < 0) return json(404, { error: 'Site não encontrado' });
     const site = sites[idx];
+    if (m[2] === '/domain') return domainApi(req, env, sites, site);
     if (m[2] && req.method === 'POST') {
       site.published = m[2] === '/publish';
       await save(env, 'sites', sites);
@@ -181,6 +237,7 @@ async function api(req, env, url) {
       return json(200, site);
     }
     if (req.method === 'DELETE') {
+      if (site.domainId) await cfHostname(env, 'DELETE', '/' + site.domainId).catch(() => {});
       sites.splice(idx, 1);
       await save(env, 'sites', sites);
       return json(200, { ok: true });
