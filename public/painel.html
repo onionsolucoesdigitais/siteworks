@@ -226,14 +226,14 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
           <div id="domOff" class="hint" hidden>Domínios personalizados ainda não estão ativados neste Worker. Defina <b>CF_API_TOKEN</b>, <b>CF_ZONE_ID</b> e <b>CNAME_TARGET</b> (veja o README).</div>
           <div id="domNone">
             <label>Domínio do cliente
-              <div class="suffix"><input id="domInput" placeholder="www.minhaempresa.com.br" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="domAdd" onclick="domAdd()" style="border-radius:0 var(--r) var(--r) 0">Conectar</button></div>
+              <div class="suffix"><input id="domInput" placeholder="www.minhaempresa.com.br" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="domAddBtn" onclick="domAdd()" style="border-radius:0 var(--r) var(--r) 0">Conectar</button></div>
               <small>Funciona com qualquer provedor (Registro.br, GoDaddy, Hostinger, Cloudflare…). Prefira <b>www</b> ou outro subdomínio.</small>
             </label>
           </div>
           <div id="domSet" hidden>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
               <div><b id="domName"></b> <span class="badge" id="domBadge"></span></div>
-              <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="domCheck" onclick="domCheck()">Verificar agora</button><button type="button" class="btn danger sm" onclick="domRemove()">Remover</button></div>
+              <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="domCheckBtn" onclick="domCheck()">Verificar agora</button><button type="button" class="btn danger sm" onclick="domRemove()">Remover</button></div>
             </div>
             <p class="sub" style="margin-bottom:10px">No painel DNS do provedor do domínio, crie este registro:</p>
             <div class="dns" id="domRecords"></div>
@@ -501,14 +501,14 @@ async function loadDomain() {
   try { renderDomain(await domApi('GET')); } catch (e) { renderDomain({ domain: editing.customDomain, status: 'pending', cname: { value: cfg.cnameTarget }, errors: [e.message] }); }
 }
 async function domAdd() {
-  const b = $('domAdd'); b.disabled = true;
+  const b = $('domAddBtn'); b.disabled = true;
   try { const d = await domApi('POST', { domain: $('domInput').value }); $('domInput').value = ''; editing.customDomain = d.domain; refreshHeader(); renderDomain(d); toast('Domínio conectado. Crie o registro DNS.'); }
   catch (e) { toast(e.message); }
   b.disabled = false;
 }
 async function domCheck(silent) {
   if (!editing || $('domSet').hidden) return;
-  const b = $('domCheck'); if (!silent) b.disabled = true;
+  const b = $('domCheckBtn'); if (!silent) b.disabled = true;
   try { const d = await domApi(silent ? 'GET' : 'PATCH'); renderDomain(d); if (!silent) toast(d.status === 'active' ? 'Domínio ativo' : 'Ainda aguardando o DNS'); } catch (e) { if (!silent) toast(e.message); }
   b.disabled = false;
 }
