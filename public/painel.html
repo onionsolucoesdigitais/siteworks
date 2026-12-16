@@ -187,6 +187,7 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
         <div><h1 id="etitle"></h1><p class="sub"><span id="estatus"></span> · <a id="eurl" target="_blank" rel="noopener"></a></p></div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <span class="savestate" id="savestate"></span>
+          <a class="btn ghost" id="receitaLink" target="_blank" rel="noopener" title="Abre o comprovante de CNPJ na Receita Federal, com o número preenchido">Consultar na Receita</a>
           <button class="btn danger" onclick="askDelete(editing.id)">Excluir</button>
           <button class="btn" id="pubBtn" onclick="togglePublish()"></button>
         </div>
@@ -449,6 +450,7 @@ function openEditor(id) {
   $('emsg').textContent = '';
 }
 function refreshHeader() {
+  $('receitaLink').href = `https://solucoes.receita.fazenda.gov.br/Servicos/cnpjreva/Cnpjreva_Solicitacao.asp?cnpj=${encodeURIComponent(editing.cnpj)}`;
   $('etitle').textContent = editing.name;
   $('estatus').innerHTML = `<span class="badge ${editing.published ? 'on' : ''}">${editing.published ? 'Publicado' : 'Rascunho'}</span>`;
   const a = $('eurl'); a.textContent = shortUrl(editing); a.href = siteUrl(editing);
