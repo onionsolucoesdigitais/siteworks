@@ -110,7 +110,14 @@ textarea{resize:vertical}
 #login{min-height:100%;display:grid;place-items:center;padding:20px;background:var(--bg)}
 #login .card{width:100%;max-width:360px;padding:32px}
 #login h1{margin-bottom:4px}
-dialog{border:1px solid var(--line);border-radius:var(--r);padding:0;background:var(--surface);color:var(--text);width:min(440px,92vw)}
+dialog{border:1px solid var(--line);border-radius:var(--r);padding:0;background:var(--surface);color:var(--text);width:min(520px,92vw)}
+.results{border:1px solid var(--line);border-radius:var(--r);max-height:240px;overflow:auto;margin-bottom:16px}
+.results button{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:9px 12px;color:var(--text)}
+.results button:first-child{border-top:0}
+.results button:hover,.results button.on{background:var(--surface2)}
+.results button:disabled{opacity:.55;cursor:default}
+.results small{display:block;color:var(--muted)}
+.results p{margin:0;padding:12px;color:var(--muted)}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog form{padding:24px}
 dialog h2{margin:0 0 4px;font-size:1.05rem;font-weight:600}
@@ -265,6 +272,17 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   <form onsubmit="create(event)">
     <h2>Novo site</h2>
     <p class="sub" style="margin-bottom:18px">Informe o CNPJ e preenchemos os dados da empresa automaticamente.</p>
+    <div id="searchBox">
+      <label style="margin-bottom:8px">Buscar por nome
+        <div style="display:flex;gap:8px">
+          <input id="searchQ" placeholder="Nome fantasia, razão social ou cidade" autocomplete="off" style="flex:1;min-width:0">
+          <select id="searchUf" aria-label="UF" style="width:80px"><option value="">UF</option></select>
+          <button type="button" class="btn ghost" id="searchBtn" onclick="doSearch()" style="margin-top:6px">Buscar</button>
+        </div>
+      </label>
+      <div class="results" id="results" hidden></div>
+    </div>
+    <p class="hint" id="searchOff" hidden>Para buscar por nome, configure o secret <b>CNPJA_API_KEY</b> no Worker (veja o README).</p>
     <label>CNPJ<input id="cnpj" placeholder="00.000.000/0000-00" maxlength="18" inputmode="numeric" autocomplete="off" required></label>
     <p class="err" id="cmsg"></p>
     <div class="foot">
@@ -375,7 +393,30 @@ $('statusFilter').addEventListener('change', renderSites);
 const fmtCnpj = (c) => String(c).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
 
 /* ---------- novo site ---------- */
-function openNew() { $('cnpj').value = ''; $('cmsg').textContent = ''; newDlg.showModal(); $('cnpj').focus(); }
+function openNew() {
+  $('cnpj').value = ''; $('cmsg').textContent = ''; $('searchQ').value = ''; $('results').hidden = true;
+  $('searchBox').hidden = !cfg.searchEnabled; $('searchOff').hidden = !!cfg.searchEnabled;
+  newDlg.showModal(); $(cfg.searchEnabled ? 'searchQ' : 'cnpj').focus();
+}
+$('searchUf').innerHTML += 'AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO'.split(' ').map((u) => `<option>${u}</option>`).join('');
+$('searchQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
+async function doSearch() {
+  const box = $('results'), b = $('searchBtn');
+  box.hidden = false; box.innerHTML = '<p>Buscando…</p>'; b.disabled = true;
+  try {
+    const list = await api(`/api/search?q=${encodeURIComponent($('searchQ').value.trim())}&uf=${$('searchUf').value}`);
+    box.innerHTML = list.length ? list.map((c) => {
+      const has = sites.some((s) => s.cnpj === c.cnpj);
+      return `<button type="button" data-cnpj="${esc(c.cnpj)}" ${has ? 'disabled' : ''}><b>${esc(c.name)}</b>${c.branch ? ' (filial)' : ''}${has ? ' · já criado' : ''}<small>${esc(fmtCnpj(c.cnpj))} · ${esc(c.city)}/${esc(c.state)}</small><small>${esc(c.activity)}</small></button>`;
+    }).join('') : '<p>Nenhuma empresa ativa encontrada.</p>';
+  } catch (e) { box.innerHTML = `<p>${esc(e.message)}</p>`; }
+  b.disabled = false;
+}
+$('results').addEventListener('click', (e) => {
+  const item = e.target.closest('button[data-cnpj]'); if (!item) return;
+  $('results').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === item));
+  $('cnpj').value = fmtCnpj(item.dataset.cnpj);
+});
 $('cnpj').addEventListener('input', (e) => {
   const d = e.target.value.replace(/\D/g, '').slice(0, 14);
   e.target.value = d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');

@@ -21,5 +21,9 @@ Usa Cloudflare for SaaS (Custom Hostnames, 100 hostnames grátis). Configuraçã
 Depois, no painel, aba **Domínio** do site: informe o domínio, copie o CNAME exibido para o DNS do provedor do cliente e aguarde ficar **Ativo** (HTTPS automático).
 Domínio raiz (sem www) exige CNAME/ALIAS no raiz no provedor do cliente; o painel recomenda `www`.
 
+## Dados das empresas
+- Consulta por CNPJ: BrasilAPI, completada pela API pública do CNPJá quando faltar telefone ou e-mail (sem configuração).
+- Busca por nome (opcional): crie uma conta em cnpja.com, gere uma chave de API e salve como secret `CNPJA_API_KEY` no Worker. A busca consome a cota do seu plano.
+
 ## Desenvolvimento
 Crie `.dev.vars` com `ADMIN_PASSWORD=...` e rode `npm run dev`.

@@ -27,28 +27,73 @@ function validCnpj(c) {
   };
   return calc(12) === +c[12] && calc(13) === +c[13];
 }
+const titleCase = (s) => String(s || '').toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
+const fmtPhone = (v) => String(v || '').replace(/^(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3');
+// API publica do CNPJa (gratuita, sem chave, limite de poucas consultas por minuto)
+async function cnpjaOpen(cnpj) {
+  try {
+    const r = await fetch(`https://open.cnpja.com/office/${cnpj}`, { headers: { accept: 'application/json' } });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const a = d.address || {}, p = d.phones?.[0];
+    return {
+      legal: d.company?.name, fantasy: d.alias, activity: d.mainActivity?.text,
+      secondary: (d.sideActivities || []).map((x) => x.text),
+      street: a.street, number: a.number, details: a.details, district: a.district, city: a.city, state: a.state, zip: a.zip,
+      phone: p ? fmtPhone(`${p.area}${p.number}`) : '', email: (d.emails?.[0]?.address || '').toLowerCase(),
+    };
+  } catch { return null; }
+}
+async function brasilApi(cnpj) {
+  try {
+    const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0 SiteWorks' } });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return {
+      legal: d.razao_social, fantasy: d.nome_fantasia, activity: d.cnae_fiscal_descricao,
+      secondary: (d.cnaes_secundarios || []).map((c) => c.descricao),
+      street: [d.descricao_tipo_de_logradouro, d.logradouro].filter(Boolean).join(' '), number: d.numero, details: d.complemento, district: d.bairro, city: d.municipio, state: d.uf, zip: d.cep,
+      phone: fmtPhone(d.ddd_telefone_1), email: (d.email || '').toLowerCase(),
+    };
+  } catch { return null; }
+}
+// BrasilAPI e a fonte principal; o CNPJa completa o que faltar (ou substitui, se ela falhar)
+async function fetchCompany(cnpj) {
+  const main = await brasilApi(cnpj);
+  if (main && main.phone && main.email) return main;
+  const extra = await cnpjaOpen(cnpj);
+  if (!main && !extra) throw new Error('CNPJ não encontrado ou consulta indisponível, tente novamente');
+  const d = { ...(main || extra) };
+  for (const [k, v] of Object.entries(extra || {})) if (!d[k] || (Array.isArray(d[k]) && !d[k].length)) d[k] = v;
+  return d;
+}
 async function lookupCnpj(cnpj) {
-  const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0 SiteWorks' } });
-  if (!r.ok) throw new Error(r.status === 404 ? 'CNPJ não encontrado' : 'Falha ao consultar o CNPJ, tente novamente');
-  const d = await r.json();
-  const title = (s) => String(s || '').toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
-  const name = title(d.nome_fantasia || d.razao_social);
-  const addr = [
-    [d.descricao_tipo_de_logradouro, d.logradouro].filter(Boolean).join(' '),
-    d.numero, d.complemento, d.bairro,
-    [d.municipio, d.uf].filter(Boolean).join('/'),
-    d.cep && `CEP ${d.cep}`,
-  ].filter(Boolean).map(title).join(', ').replace(/\/([a-z]{2}),/, (m, u) => '/' + u.toUpperCase() + ',');
-  const activity = title(d.cnae_fiscal_descricao);
-  const services = [activity, ...(d.cnaes_secundarios || []).slice(0, 5).map((c) => title(c.descricao))].filter(Boolean);
-  const phone = d.ddd_telefone_1 ? d.ddd_telefone_1.replace(/^(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3') : '';
+  const d = await fetchCompany(cnpj);
+  const name = titleCase(d.fantasy || d.legal);
+  const addr = [d.street, d.number, d.details, d.district].filter(Boolean).map(titleCase)
+    .concat(d.city ? `${titleCase(d.city)}/${d.state}` : [], d.zip ? `CEP ${d.zip}` : []).join(', ');
+  const activity = titleCase(d.activity);
+  const services = [activity, ...(d.secondary || []).slice(0, 5).map(titleCase)].filter(Boolean);
   return {
-    cnpj, name, legalName: title(d.razao_social), address: addr,
-    phone, email: (d.email || '').toLowerCase(),
+    cnpj, name, legalName: titleCase(d.legal), address: addr,
+    phone: d.phone || '', email: d.email || '',
     headline: name, tagline: activity,
-    about: `A ${name} atua no segmento de ${activity.toLowerCase() || 'serviços'}, em ${title(d.municipio)}/${d.uf}, oferecendo atendimento de qualidade e compromisso com cada cliente.`,
+    about: `A ${name} atua no segmento de ${activity.toLowerCase() || 'serviços'}, em ${titleCase(d.city)}/${d.state}, oferecendo atendimento de qualidade e compromisso com cada cliente.`,
     services,
   };
+}
+
+// Busca por nome (API paga/gratuita com chave do CNPJa)
+async function searchCompanies(env, q, uf) {
+  const qs = new URLSearchParams({ search: q, limit: '20', 'status.code.in': 'ACTIVE' });
+  if (/^[A-Z]{2}$/.test(uf)) qs.set('address.state.in', uf);
+  const r = await fetch(`https://api.cnpja.com/v2/establishments?${qs}`, { headers: { authorization: env.CNPJA_API_KEY } });
+  if (!r.ok) throw new Error(r.status === 401 ? 'Chave do CNPJá inválida' : r.status === 429 ? 'Limite ou cota do CNPJá atingido' : `CNPJá retornou ${r.status}`);
+  const d = await r.json();
+  return (d.records || []).map((x) => ({
+    cnpj: x.taxId, name: titleCase(x.tradeName || x.company?.legalName), legalName: titleCase(x.company?.legalName),
+    city: titleCase(x.address?.city), state: x.address?.state || '', activity: x.primaryActivity?.label || '', branch: x.type?.code === 'BRANCH',
+  }));
 }
 
 // ---------- helpers HTTP ----------
@@ -185,7 +230,14 @@ async function api(req, env, url) {
   if (p === '/api/logout' && req.method === 'POST') return json(200, { ok: true }, { 'set-cookie': 'sw_session=; Path=/; Max-Age=0' });
   if (!(await authed(req, env))) return json(401, { error: 'Não autenticado' });
 
-  if (p === '/api/config') return json(200, { baseDomain: baseDomain(env), port: '', themes: THEMES, domainsEnabled: domainsEnabled(env), cnameTarget: env.CNAME_TARGET || '' });
+  if (p === '/api/config') return json(200, { baseDomain: baseDomain(env), port: '', themes: THEMES, domainsEnabled: domainsEnabled(env), cnameTarget: env.CNAME_TARGET || '', searchEnabled: !!env.CNPJA_API_KEY });
+
+  if (p === '/api/search' && req.method === 'GET') {
+    if (!env.CNPJA_API_KEY) return json(501, { error: 'Busca por nome não configurada (CNPJA_API_KEY)' });
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+    if (q.length < 3) return json(400, { error: 'Digite pelo menos 3 letras' });
+    try { return json(200, await searchCompanies(env, q, url.searchParams.get('uf') || '')); } catch (e) { return json(502, { error: e.message }); }
+  }
 
   if (p === '/api/messages' && req.method === 'GET') return json(200, (await load(env, 'messages')).reverse());
   const dm = p.match(/^\/api\/messages\/([\w-]+)$/);
