@@ -83,6 +83,21 @@ async function lookupCnpj(cnpj) {
   };
 }
 
+// Score 0-100: quanto o cadastro tem de util para montar o site
+function scoreCompany(x) {
+  const years = (Date.now() - Date.parse(x.incorporationDate)) / 31557600e3 || 0;
+  const rules = [
+    [!!x.phones?.length, 25, 'telefone'],
+    [!!x.emails?.length, 20, 'e-mail'],
+    [years >= 1, years >= 5 ? 20 : years >= 2 ? 12 : 6, `${Math.floor(years)} ano(s) de atividade`],
+    [!!x.tradeName, 10, 'nome fantasia'],
+    [x.type?.code === 'HEAD', 10, 'matriz'],
+    [!!x.address?.street && !!x.address?.number && x.address.number !== 'SN', 10, 'endereço completo'],
+    [x.company?.equity > 0 || x.company?.shareCapital > 0, 5, 'capital social informado'],
+  ].filter(([ok]) => ok);
+  return { score: rules.reduce((t, r) => t + r[1], 0), reasons: rules.map((r) => `${r[2]} +${r[1]}`) };
+}
+
 // Busca por nome (API paga/gratuita com chave do CNPJa)
 async function searchCompanies(env, q, uf) {
   const qs = new URLSearchParams({ search: q, limit: '20', 'status.code.in': 'ACTIVE' });
@@ -90,10 +105,11 @@ async function searchCompanies(env, q, uf) {
   const r = await fetch(`https://api.cnpja.com/v2/establishments?${qs}`, { headers: { authorization: env.CNPJA_API_KEY } });
   if (!r.ok) throw new Error(r.status === 401 ? 'Chave do CNPJá inválida' : r.status === 429 ? 'Limite ou cota do CNPJá atingido' : `CNPJá retornou ${r.status}`);
   const d = await r.json();
-  return (d.records || []).map((x) => ({
+  return (d.records || []).filter((x) => !x.status?.code || x.status.code === 'ACTIVE').map((x) => ({
+    ...scoreCompany(x),
     cnpj: x.taxId, name: titleCase(x.tradeName || x.company?.legalName), legalName: titleCase(x.company?.legalName),
     city: titleCase(x.address?.city), state: x.address?.state || '', activity: x.primaryActivity?.label || '', branch: x.type?.code === 'BRANCH',
-  }));
+  })).sort((a, b) => b.score - a.score);
 }
 
 // ---------- helpers HTTP ----------

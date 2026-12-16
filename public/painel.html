@@ -117,6 +117,9 @@ dialog{border:1px solid var(--line);border-radius:var(--r);padding:0;background:
 .results button:hover,.results button.on{background:var(--surface2)}
 .results button:disabled{opacity:.55;cursor:default}
 .results small{display:block;color:var(--muted)}
+.score{float:right;margin-left:10px;border:1px solid var(--line);border-radius:var(--r);padding:0 7px;font-size:.78rem;font-weight:600;color:var(--muted)}
+.score.hi{color:var(--green);border-color:var(--green)}
+.score.lo{color:var(--red)}
 .results p{margin:0;padding:12px;color:var(--muted)}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog form{padding:24px}
@@ -281,6 +284,7 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
         </div>
       </label>
       <div class="results" id="results" hidden></div>
+      <p class="sub" style="margin:-8px 0 14px">Só empresas ativas. O score (0–100) mede quanto o cadastro tem de dados para o site; passe o mouse para ver.</p>
     </div>
     <p class="hint" id="searchOff" hidden>Para buscar por nome, configure o secret <b>CNPJA_API_KEY</b> no Worker (veja o README).</p>
     <label>CNPJ<input id="cnpj" placeholder="00.000.000/0000-00" maxlength="18" inputmode="numeric" autocomplete="off" required></label>
@@ -407,7 +411,7 @@ async function doSearch() {
     const list = await api(`/api/search?q=${encodeURIComponent($('searchQ').value.trim())}&uf=${$('searchUf').value}`);
     box.innerHTML = list.length ? list.map((c) => {
       const has = sites.some((s) => s.cnpj === c.cnpj);
-      return `<button type="button" data-cnpj="${esc(c.cnpj)}" ${has ? 'disabled' : ''}><b>${esc(c.name)}</b>${c.branch ? ' (filial)' : ''}${has ? ' · já criado' : ''}<small>${esc(fmtCnpj(c.cnpj))} · ${esc(c.city)}/${esc(c.state)}</small><small>${esc(c.activity)}</small></button>`;
+      return `<button type="button" data-cnpj="${esc(c.cnpj)}" ${has ? 'disabled' : ''}><span class="score ${c.score >= 70 ? 'hi' : c.score < 40 ? 'lo' : ''}" title="${esc(c.reasons.join(' · '))}">${c.score}</span><b>${esc(c.name)}</b>${c.branch ? ' (filial)' : ''}${has ? ' · já criado' : ''}<small>${esc(fmtCnpj(c.cnpj))} · ${esc(c.city)}/${esc(c.state)}</small><small>${esc(c.activity)}</small></button>`;
     }).join('') : '<p>Nenhuma empresa ativa encontrada.</p>';
   } catch (e) { box.innerHTML = `<p>${esc(e.message)}</p>`; }
   b.disabled = false;
