@@ -233,16 +233,26 @@ async function domainApi(req, env, sites, site) {
   return json(405, { error: 'Método não permitido' });
 }
 
-// Cartao CNPJ em PDF, emitido pelo CNPJa (consome cota da conta)
-async function cartaoCnpj(env, site) {
-  if (!env.CNPJA_API_KEY) return json(501, { error: 'Cartão CNPJ não configurado (CNPJA_API_KEY)' });
-  const r = await fetch(`https://api.cnpja.com/v2/establishments/${encodeURIComponent(site.cnpj)}/dossier?certificates=RFB_REGISTRATION`, { headers: { authorization: env.CNPJA_API_KEY } });
-  if (!r.ok) {
-    const d = await r.json().catch(() => ({}));
-    const msg = r.status === 401 ? 'Chave do CNPJá inválida' : r.status === 429 ? 'Limite ou cota do CNPJá atingido' : d.message || `CNPJá retornou ${r.status}`;
-    return json(502, { error: msg });
+// Cartao CNPJ em PDF: emitido uma vez pelo CNPJa (consome cota) e guardado no KV
+const recentPdf = new Map(); // cobre o atraso de propagacao do KV logo apos a emissao
+async function cartaoCnpj(env, url, site) {
+  const key = `cartao:${site.cnpj}`;
+  const fresh = url.searchParams.has('novo');
+  let pdf = fresh ? null : recentPdf.get(key) || (await env.DB.get(key, 'arrayBuffer'));
+  if (!pdf) {
+    if (!env.CNPJA_API_KEY) return json(501, { error: 'Cartão CNPJ não configurado (CNPJA_API_KEY)' });
+    const r = await fetch(`https://api.cnpja.com/v2/establishments/${encodeURIComponent(site.cnpj)}/dossier?certificates=RFB_REGISTRATION${fresh ? '&maxAge=1d' : ''}`, { headers: { authorization: env.CNPJA_API_KEY } });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      const msg = r.status === 401 ? 'Chave do CNPJá inválida' : r.status === 429 ? 'Limite ou cota do CNPJá atingido' : d.message || `CNPJá retornou ${r.status}`;
+      return json(502, { error: msg });
+    }
+    pdf = await r.arrayBuffer();
+    await env.DB.put(key, pdf);
+    recentPdf.set(key, pdf);
   }
-  return new Response(r.body, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="cartao-cnpj-${site.cnpj}.pdf"`, 'cache-control': 'no-store' } });
+  const mode = url.searchParams.has('baixar') ? 'attachment' : 'inline';
+  return new Response(pdf, { headers: { 'content-type': 'application/pdf', 'content-disposition': `${mode}; filename="cartao-cnpj-${site.cnpj}.pdf"`, 'cache-control': 'private, no-store' } });
 }
 
 // ---------- API ----------
@@ -298,7 +308,7 @@ async function api(req, env, url) {
     if (idx < 0) return json(404, { error: 'Site não encontrado' });
     const site = sites[idx];
     if (m[2] === '/domain') return domainApi(req, env, sites, site);
-    if (m[2] === '/cartao' && req.method === 'GET') return cartaoCnpj(env, site);
+    if (m[2] === '/cartao' && req.method === 'GET') return cartaoCnpj(env, url, site);
     if (m[2] && req.method === 'POST') {
       site.published = m[2] === '/publish';
       await save(env, 'sites', sites);
@@ -320,6 +330,8 @@ async function api(req, env, url) {
     if (req.method === 'DELETE') {
       if (site.domainId) await cfHostname(env, 'DELETE', '/' + site.domainId).catch(() => {});
       sites.splice(idx, 1);
+      await env.DB.delete(`cartao:${site.cnpj}`);
+      recentPdf.delete(`cartao:${site.cnpj}`);
       await save(env, 'sites', sites);
       return json(200, { ok: true });
     }

@@ -99,6 +99,12 @@ textarea{resize:vertical}
 .dns code{font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
 .dns button{background:none;border:1px solid var(--line);border-radius:var(--r);color:var(--muted);padding:2px 8px;font-size:.75rem}
 
+#pdfDlg{width:min(900px,96vw);height:92vh;max-height:92vh}
+#pdfDlg[open]{display:flex;flex-direction:column}
+.pdfbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--line)}
+.pdfbar div{display:flex;gap:8px;flex-wrap:wrap}
+#pdfFrame{flex:1;width:100%;border:0;background:var(--surface2)}
+
 /* mensagens */
 .msg{padding:16px 18px;border-top:1px solid var(--line)}
 .msg:first-child{border-top:0}
@@ -187,8 +193,7 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
         <div><h1 id="etitle"></h1><p class="sub"><span id="estatus"></span> · <a id="eurl" target="_blank" rel="noopener"></a></p></div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <span class="savestate" id="savestate"></span>
-          <button class="btn ghost" id="cartaoBtn" onclick="emitirCartao()">Cartão CNPJ (PDF)</button>
-          <a class="btn ghost" id="receitaLink" target="_blank" rel="noopener" title="Abre o comprovante de CNPJ na Receita Federal, com o número preenchido">Consultar na Receita</a>
+          <button class="btn ghost" id="cartaoBtn" onclick="emitirCartao(false)">Cartão CNPJ (PDF)</button>
           <button class="btn danger" onclick="askDelete(editing.id)">Excluir</button>
           <button class="btn" id="pubBtn" onclick="togglePublish()"></button>
         </div>
@@ -309,13 +314,26 @@ dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   </form>
 </dialog>
 
+<dialog id="pdfDlg">
+  <div class="pdfbar">
+    <b>Cartão CNPJ</b>
+    <div>
+      <button type="button" class="btn ghost sm" id="pdfRenew" onclick="emitirCartao(true)">Emitir novamente</button>
+      <a class="btn ghost sm" id="pdfOpen" target="_blank" rel="noopener">Abrir</a>
+      <a class="btn sm" id="pdfDown">Baixar</a>
+      <button type="button" class="btn ghost sm" onclick="pdfDlg.close()">Fechar</button>
+    </div>
+  </div>
+  <iframe id="pdfFrame" title="Cartão CNPJ"></iframe>
+</dialog>
+
 <div id="toast" hidden></div>
 
 <script>
 let cfg, sites = [], msgs = [], editing = null, delId = null, saveTimer, dirty = false, saving = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const newDlg = $('newDlg'), delDlg = $('delDlg');
+const newDlg = $('newDlg'), delDlg = $('delDlg'), pdfDlg = $('pdfDlg');
 
 async function api(path, method = 'GET', body) {
   const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -452,7 +470,6 @@ function openEditor(id) {
 }
 function refreshHeader() {
   $('cartaoBtn').hidden = !cfg.searchEnabled;
-  $('receitaLink').href = `https://solucoes.receita.fazenda.gov.br/Servicos/cnpjreva/Cnpjreva_Solicitacao.asp?cnpj=${encodeURIComponent(editing.cnpj)}`;
   $('etitle').textContent = editing.name;
   $('estatus').innerHTML = `<span class="badge ${editing.published ? 'on' : ''}">${editing.published ? 'Publicado' : 'Rascunho'}</span>`;
   const a = $('eurl'); a.textContent = shortUrl(editing); a.href = siteUrl(editing);
@@ -568,17 +585,19 @@ async function domRemove() {
 $('domInput').addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), domAdd()));
 
 /* ---------- cartao CNPJ ---------- */
-async function emitirCartao() {
-  const b = $('cartaoBtn'), id = editing.id, tab = window.open('', '_blank'); // abre ja no clique para nao ser bloqueada
+async function emitirCartao(novo) {
+  if (novo && !confirm('Emitir de novo consome mais uma consulta da cota do CNPJá. Continuar?')) return;
+  const b = novo ? $('pdfRenew') : $('cartaoBtn'), label = b.textContent, base = `/api/sites/${editing.id}/cartao`;
   b.disabled = true; b.textContent = 'Emitindo…';
   try {
-    const r = await fetch(`/api/sites/${id}/cartao`);
+    const r = await fetch(base + (novo ? '?novo=1' : ''));
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erro ao emitir');
-    const url = URL.createObjectURL(await r.blob());
-    if (tab) tab.location = url;
-    else { const a = document.createElement('a'); a.href = url; a.download = 'cartao-cnpj.pdf'; a.click(); }
-  } catch (e) { tab?.close(); toast(e.message); }
-  b.disabled = false; b.textContent = 'Cartão CNPJ (PDF)';
+    await r.arrayBuffer();
+    $('pdfOpen').href = base; $('pdfDown').href = base + '?baixar=1';
+    $('pdfFrame').src = `${base}?v=${Date.now()}`;
+    if (!$('pdfDlg').open) $('pdfDlg').showModal();
+  } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = label;
 }
 
 /* ---------- excluir ---------- */
