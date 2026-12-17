@@ -233,6 +233,18 @@ async function domainApi(req, env, sites, site) {
   return json(405, { error: 'Método não permitido' });
 }
 
+// Cartao CNPJ em PDF, emitido pelo CNPJa (consome cota da conta)
+async function cartaoCnpj(env, site) {
+  if (!env.CNPJA_API_KEY) return json(501, { error: 'Cartão CNPJ não configurado (CNPJA_API_KEY)' });
+  const r = await fetch(`https://api.cnpja.com/v2/establishments/${encodeURIComponent(site.cnpj)}/dossier?certificates=RFB_REGISTRATION`, { headers: { authorization: env.CNPJA_API_KEY } });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    const msg = r.status === 401 ? 'Chave do CNPJá inválida' : r.status === 429 ? 'Limite ou cota do CNPJá atingido' : d.message || `CNPJá retornou ${r.status}`;
+    return json(502, { error: msg });
+  }
+  return new Response(r.body, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="cartao-cnpj-${site.cnpj}.pdf"`, 'cache-control': 'no-store' } });
+}
+
 // ---------- API ----------
 async function api(req, env, url) {
   const p = url.pathname;
@@ -280,12 +292,13 @@ async function api(req, env, url) {
     return json(201, site);
   }
 
-  const m = p.match(/^\/api\/sites\/([\w-]+)(\/publish|\/unpublish|\/domain)?$/);
+  const m = p.match(/^\/api\/sites\/([\w-]+)(\/publish|\/unpublish|\/domain|\/cartao)?$/);
   if (m) {
     const idx = sites.findIndex((s) => s.id === m[1]);
     if (idx < 0) return json(404, { error: 'Site não encontrado' });
     const site = sites[idx];
     if (m[2] === '/domain') return domainApi(req, env, sites, site);
+    if (m[2] === '/cartao' && req.method === 'GET') return cartaoCnpj(env, site);
     if (m[2] && req.method === 'POST') {
       site.published = m[2] === '/publish';
       await save(env, 'sites', sites);
